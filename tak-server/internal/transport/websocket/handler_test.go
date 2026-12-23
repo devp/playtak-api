@@ -113,9 +113,40 @@ func TestCloseCodes(t *testing.T) {
 func TestIdleTimeoutSendsGoingAway(t *testing.T) {
 	url, echo := start(t, 100*time.Millisecond)
 	ws := dial(t, url, "binary")
+	ws.SetPingHandler(func(string) error { return nil }) // don't answer, as if gone
 	expect(t, ws, "hello")
 	expectClose(t, ws, websocket.CloseGoingAway)
 	<-echo.Closed
+}
+
+// A browser answers pings even when it has slowed the page's own timers.
+func TestAnsweringPingsKeepsQuietClientConnected(t *testing.T) {
+	const idle = 300 * time.Millisecond
+	url, echo := start(t, idle)
+	ws := dial(t, url, "binary")
+	expect(t, ws, "hello")
+	// Pings are only answered while reading, so read past several timeouts.
+	time.AfterFunc(4*idle, func() { ws.WriteMessage(websocket.BinaryMessage, []byte("still here")) })
+	expect(t, ws, "echo:still here")
+	select {
+	case <-echo.Closed:
+		t.Error("closed while answering pings")
+	default:
+	}
+}
+
+// Clients that ignore pings are no worse off than before there were any.
+func TestMessagesAloneKeepClientConnected(t *testing.T) {
+	const idle = 300 * time.Millisecond
+	url, _ := start(t, idle)
+	ws := dial(t, url, "binary")
+	ws.SetPingHandler(func(string) error { return nil })
+	expect(t, ws, "hello")
+	for range 8 {
+		time.Sleep(idle / 2)
+		ws.WriteMessage(websocket.BinaryMessage, []byte("PING"))
+		expect(t, ws, "echo:PING")
+	}
 }
 
 func TestClientDisconnectCallsClosed(t *testing.T) {

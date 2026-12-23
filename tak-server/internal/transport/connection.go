@@ -10,6 +10,7 @@ import (
 const (
 	// IdleTimeout closes connections that send nothing for this long.
 	// Clients are expected to PING more often (playtak-ui does every 10s).
+	// Over WebSocket, answering the server's own pings counts too.
 	IdleTimeout = 60 * time.Second
 	// MaxLineBytes is the longest line or message a client may send.
 	MaxLineBytes = 64 * 1024

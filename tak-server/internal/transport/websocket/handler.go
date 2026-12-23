@@ -60,7 +60,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	socket.SetReadLimit(transport.MaxLineBytes)
 
 	connection := &conn{socket: socket, queue: transport.NewQueue(), remote: remote}
-	go connection.writeLoop()
+	// Browsers can slow a hidden tab's timers until its PINGs come too late, but
+	// still answer these. A third of the timeout leaves room for a lost one.
+	go connection.writeLoop(idle / 3)
+	socket.SetPongHandler(func(string) error {
+		return socket.SetReadDeadline(time.Now().Add(idle))
+	})
 
 	peer := h.Acceptor.Accept(connection)
 	defer peer.Closed()
@@ -106,13 +111,28 @@ var closeCodes = map[transport.CloseReason]int{
 	transport.CloseError:     websocket.CloseInternalServerErr,
 }
 
-// writeLoop sends queued lines until the queue closes, then sends a close
-// frame with the close reason and closes the socket.
-func (c *conn) writeLoop() {
+// writeLoop sends queued lines, and a ping every pingInterval, until the queue
+// closes. Then it sends a close frame with the close reason and closes the
+// socket.
+func (c *conn) writeLoop(pingInterval time.Duration) {
 	defer c.socket.Close()
-	for line := range c.queue.Lines() {
-		c.socket.SetWriteDeadline(time.Now().Add(transport.WriteTimeout))
-		if err := c.socket.WriteMessage(websocket.BinaryMessage, []byte(line+"\n")); err != nil {
+	ping := time.NewTicker(pingInterval)
+	defer ping.Stop()
+	for {
+		var err error
+		select {
+		case line, ok := <-c.queue.Lines():
+			if !ok {
+				closeFrame := websocket.FormatCloseMessage(closeCodes[c.queue.Reason()], "")
+				c.socket.WriteControl(websocket.CloseMessage, closeFrame, time.Now().Add(time.Second))
+				return
+			}
+			c.socket.SetWriteDeadline(time.Now().Add(transport.WriteTimeout))
+			err = c.socket.WriteMessage(websocket.BinaryMessage, []byte(line+"\n"))
+		case <-ping.C:
+			err = c.socket.WriteControl(websocket.PingMessage, nil, time.Now().Add(transport.WriteTimeout))
+		}
+		if err != nil {
 			c.socket.NetConn().Close()
 			for range c.queue.Lines() {
 				// drain so senders never see a stuck queue
@@ -120,6 +140,4 @@ func (c *conn) writeLoop() {
 			return
 		}
 	}
-	closeFrame := websocket.FormatCloseMessage(closeCodes[c.queue.Reason()], "")
-	c.socket.WriteControl(websocket.CloseMessage, closeFrame, time.Now().Add(time.Second))
 }

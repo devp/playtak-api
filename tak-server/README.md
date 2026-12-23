@@ -754,6 +754,7 @@ The deliberate changes in client-visible behaviour, for release notes:
   | 1008 policy violation | logged in from another window, kicked or banned |
   | 1011 internal error | a line over 64 KB, or a client too slow to keep up |
 
+- The server sends a WebSocket ping every 20 seconds, and the answer counts as activity. Browsers and WebSocket libraries answer by themselves, so a hidden browser tab whose own `PING`s are slowed down stays connected. Java sent none. Telnet has no such pings, so telnet clients must still send `PING`.
 - A client that falls 1024 lines behind is disconnected, so one slow connection can't hold up the server. Java kept queuing. Telnet clients are disconnected the same way, without a code.
 - Each IP may hold `TAK_MAX_CONNECTIONS_PER_IP` (default 100) connections open at once. Java had no cap.
 - Chat is limited to 10 messages per 10 seconds per player. Java had no limit.
